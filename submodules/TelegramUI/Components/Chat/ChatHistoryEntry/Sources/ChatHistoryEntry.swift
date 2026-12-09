@@ -135,6 +135,8 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
                 return index
             case let .ReplyCountEntry(index, _, _, _):
                 return index
+            case let .LocalGiftPreviewEntry(index, _, _):
+                return index
             case let .ChatInfoEntry(infoData, _):
                 switch infoData {
                 case .newThreadInfo:
