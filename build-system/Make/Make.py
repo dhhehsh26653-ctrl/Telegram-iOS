@@ -314,6 +314,7 @@ class BazelCommandLine:
         combined_arguments += self.common_build_args
         combined_arguments += self.get_define_arguments()
         combined_arguments += self.get_additional_build_arguments()
+        combined_arguments += self.additional_args or []
 
         if self.remote_cache is not None:
             combined_arguments += [
@@ -623,6 +624,8 @@ def resolve_watch_provisioning_profile(arguments, base_path):
 
 
 def build(bazel, arguments):
+    if arguments.unsignedIpa and (arguments.configuration not in ('debug_arm64', 'release_arm64') or arguments.embedWatchApp):
+        raise ValueError('--unsignedIpa requires a device configuration without an embedded watch app')
     if PostboxImportCheck.run(os.getcwd()) != 0:
         sys.exit(1)
     if QuickJSImportCheck.run(os.getcwd()) != 0:
@@ -651,6 +654,16 @@ def build(bazel, arguments):
     )
 
     bazel_command_line.set_configuration(arguments.configuration)
+    if arguments.unsignedIpa:
+        bazel_command_line.configuration_args = [
+            arg for arg in bazel_command_line.configuration_args
+            if arg not in ('--apple_generate_dsym', '--output_groups=+dsyms')
+        ]
+        bazel_command_line.set_disable_provisioning_profiles()
+        bazel_command_line.add_additional_args([
+            '--//Telegram:disableExtensions',
+            '--features=disable_legacy_signing',
+        ])
     if arguments.embedWatchApp:
         if arguments.configuration in ('debug_arm64', 'release_arm64'):
             if arguments.watchApiId is None or arguments.watchApiHash is None:
@@ -1094,6 +1107,11 @@ if __name__ == '__main__':
         metavar='number'
     )
     add_project_and_build_common_arguments(buildParser)
+    buildParser.add_argument(
+        '--unsignedIpa',
+        action='store_true',
+        help='Build a device IPA without extensions, provisioning profiles or bundle signatures for local signing.'
+    )
     buildParser.add_argument(
         '--configuration',
         choices=[

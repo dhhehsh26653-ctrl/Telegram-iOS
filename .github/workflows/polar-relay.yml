@@ -1,0 +1,106 @@
+name: Build Polar Relay IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - name: Check out source and submodules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          xcode_version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
+          sudo xcode-select --switch "/Applications/Xcode_${xcode_version}.app/Contents/Developer"
+          xcodebuild -version
+          df -h .
+
+      - name: Build unsigned iPhone app
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          IPA_ARCHIVE_PASSWORD: ${{ secrets.IPA_ARCHIVE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          config_path="$(mktemp "$RUNNER_TEMP/polar-relay.XXXXXXXX")"
+          trap 'rm -f "$config_path"' EXIT
+          python3 - "$config_path" <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          api_id = os.environ.get("TG_API_ID", "").strip()
+          api_hash = os.environ.get("TG_API_HASH", "").strip()
+          if not re.fullmatch(r"[1-9][0-9]*", api_id) or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
+              raise SystemExit("Set the TG_API_ID and TG_API_HASH repository secrets.")
+          if not os.environ.get("IPA_ARCHIVE_PASSWORD", "").strip():
+              raise SystemExit("Set the IPA_ARCHIVE_PASSWORD repository secret.")
+          print(f"::add-mask::{api_id}")
+          print(f"::add-mask::{api_hash}")
+          with open("build-system/template_minimal_development_configuration.json") as f:
+              config = json.load(f)
+          config.update(api_id=api_id, api_hash=api_hash, team_id="ADHOC00000", is_internal_build="false")
+          with open(sys.argv[1], "w") as f:
+              json.dump(config, f)
+          PY
+          unset TG_API_ID TG_API_HASH IPA_ARCHIVE_PASSWORD
+          python3 -u build-system/Make/Make.py build \
+            --configurationPath="$config_path" \
+            --xcodeManagedCodesigning \
+            --unsignedIpa \
+            --configuration=release_arm64 \
+            --buildNumber="$GITHUB_RUN_NUMBER"
+
+      - name: Check IPA and encrypt download
+        env:
+          IPA_ARCHIVE_PASSWORD: ${{ secrets.IPA_ARCHIVE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          archive_dir="$RUNNER_TEMP/polar-relay"
+          mkdir -p "$archive_dir"
+          cp bazel-bin/Telegram/Telegram.ipa "$archive_dir/Polar Relay.ipa"
+          python3 - "$archive_dir/Polar Relay.ipa" "$RUNNER_TEMP/polar-relay-bin" <<'PY'
+          import plistlib
+          import shutil
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as ipa:
+              root = "Payload/Telegram.app/"
+              info = plistlib.loads(ipa.read(root + "Info.plist"))
+              if info.get("CFBundleIdentifier") != "app.polarrelay.ios":
+                  raise SystemExit("IPA has the wrong bundle identifier.")
+              if any(name.endswith("embedded.mobileprovision") or ".appex/" in name for name in ipa.namelist()):
+                  raise SystemExit("IPA unexpectedly contains a profile or extension.")
+              with ipa.open(root + info["CFBundleExecutable"]) as binary, open(sys.argv[2], "wb") as out:
+                  shutil.copyfileobj(binary, out)
+          PY
+          xcrun vtool -show-build "$RUNNER_TEMP/polar-relay-bin" | grep -Eq 'platform[[:space:]]+IOS([[:space:]]|$)'
+          if command -v 7zz >/dev/null; then
+            seven_zip=7zz
+          else
+            seven_zip=7z
+          fi
+          cd "$archive_dir"
+          "$seven_zip" a -t7z -mx=0 -mhe=on "-p$IPA_ARCHIVE_PASSWORD" 'Polar Relay.7z' 'Polar Relay.ipa'
+
+      - name: Upload encrypted IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Polar-Relay
+          path: ${{ runner.temp }}/polar-relay/Polar Relay.7z
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

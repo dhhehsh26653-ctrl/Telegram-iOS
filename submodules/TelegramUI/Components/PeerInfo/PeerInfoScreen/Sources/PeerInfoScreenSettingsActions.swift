@@ -5,6 +5,7 @@ import AccountContext
 import SwiftSignalKit
 import TelegramCore
 import SettingsUI
+import GiftStoreScreen
 import PeerInfoStoryGridScreen
 import CallListUI
 import ContactListUI
@@ -299,6 +300,21 @@ extension PeerInfoScreenNode {
                 return
             }
             self.context.sharedContext.openExternalUrl(context: self.context, urlContext: .generic, url: url, forceExternal: !url.hasPrefix("tg://") && !url.contains("?start="), presentationData: self.context.sharedContext.currentPresentationData.with({$0}), navigationController: controller.navigationController as? NavigationController, dismissInput: {})
+        case .localBalances, .localGiftMarket, .localGiftCollection:
+            do {
+                let store = try LocalGiftPreviews.forAccount(self.context.account)
+                switch section {
+                case .localGiftMarket:
+                    push(localGiftMarketController(context: self.context, store: store))
+                case .localGiftCollection:
+                    push(localGiftCollectionController(context: self.context, store: store))
+                default:
+                    push(localBalanceSettingsController(context: self.context, store: store))
+                }
+            } catch {
+                let russian = self.presentationData.strings.baseLanguageCode == "ru"
+                self.controller?.present(textAlertController(context: self.context, title: nil, text: russian ? "Не удалось открыть локальные данные." : "Couldn’t open local data.", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+            }
         case .stars:
             if let starsContext = self.controller?.starsContext {
                 push(self.context.sharedContext.makeStarsTransactionsScreen(context: self.context, starsContext: starsContext))

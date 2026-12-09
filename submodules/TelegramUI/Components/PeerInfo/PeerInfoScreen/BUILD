@@ -62,6 +62,7 @@ swift_library(
         "//submodules/ItemListPeerActionItem",
         "//submodules/ItemListPeerItem",
         "//submodules/ItemListUI",
+        "//submodules/TelegramUI/Components/Gifts/GiftStoreScreen",
         "//submodules/LegacyComponents",
         "//submodules/LegacyMediaPickerUI",
         "//submodules/LegacyUI",

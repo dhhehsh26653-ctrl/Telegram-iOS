@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import GiftStoreScreen
 import Postbox
 import SwiftSignalKit
 import Display
@@ -6403,6 +6404,29 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     items = .single([])
                 }
                 
+                let previewItems: Signal<[ContextMenuItem], NoError>
+                if localGiftPreviewsAllowed(subject: strongSelf.subject), !strongSelf.presentationInterfaceState.isNotAccessible {
+                    let russian = strongSelf.presentationData.strings.baseLanguageCode == "ru"
+                    previewItems = items |> map { items in
+                        return items + [.action(ContextMenuActionItem(text: russian ? "Предпросмотр подарка" : "Gift Preview", icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Gift"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] _, dismiss in
+                            dismiss(.dismissWithoutContent)
+                            guard let self else {
+                                return
+                            }
+                            do {
+                                let store = try LocalGiftPreviews.forAccount(self.context.account)
+                                self.push(localChatGiftPreviewController(context: self.context, store: store, chat: chatLocation))
+                            } catch {
+                                self.present(textAlertController(context: self.context, title: nil, text: russian ? "Не удалось открыть локальные данные." : "Couldn’t open local data.", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                            }
+                        }))]
+                    }
+                } else {
+                    previewItems = items
+                }
+
                 strongSelf.chatDisplayNode.messageTransitionNode.dismissMessageReactionContexts()
                 
                 strongSelf.canReadHistory.set(false)
@@ -6417,7 +6441,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     source = .reference(ChatControllerContextReferenceContentSource(controller: strongSelf, sourceView: node.view, insets: .zero))
                 }
                 
-                let contextController = makeContextController(presentationData: strongSelf.presentationData, source: source, items: items |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+                let contextController = makeContextController(presentationData: strongSelf.presentationData, source: source, items: previewItems |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
                 contextController.dismissed = { [weak self] in
                     self?.canReadHistory.set(true)
                 }

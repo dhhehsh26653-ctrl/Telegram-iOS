@@ -67,6 +67,7 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
     case UnreadEntry(EngineMessage.Index, ChatPresentationData)
     case ReplyCountEntry(EngineMessage.Index, Bool, Int, ChatPresentationData)
     case ChatInfoEntry(ChatInfoData, ChatPresentationData)
+    case LocalGiftPreviewEntry(EngineMessage.Index, LocalGiftPreview, ChatPresentationData)
     
     public var stableId: UInt64 {
         switch self {
@@ -90,6 +91,8 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
             return UInt64(4) << 40
         case .ReplyCountEntry:
             return UInt64(5) << 40
+        case let .LocalGiftPreviewEntry(_, preview, _):
+            return (UInt64(8) << 40) | UInt64(preview.id)
         case let .ChatInfoEntry(infoData, _):
             switch infoData {
             case .newThreadInfo:
@@ -109,6 +112,8 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
         case let .UnreadEntry(index, _):
             return index
         case let .ReplyCountEntry(index, _, _, _):
+            return index
+        case let .LocalGiftPreviewEntry(index, _, _):
             return index
         case let .ChatInfoEntry(infoData, _):
             switch infoData {
@@ -146,6 +151,8 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
             return message.timestamp
         case let .MessageGroupEntry(_, messages, _):
             return messages[0].0.timestamp
+        case let .LocalGiftPreviewEntry(index, _, _):
+            return index.timestamp
         default:
             return nil
         }
@@ -303,6 +310,11 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
                 } else {
                     return false
                 }
+            case let .LocalGiftPreviewEntry(lhsIndex, lhsPreview, lhsPresentation):
+                if case let .LocalGiftPreviewEntry(rhsIndex, rhsPreview, rhsPresentation) = rhs {
+                    return lhsIndex == rhsIndex && lhsPreview == rhsPreview && lhsPresentation === rhsPresentation
+                }
+                return false
             case let .ChatInfoEntry(lhsData, lhsPresentationData):
                 if case let .ChatInfoEntry(rhsData, rhsPresentationData) = rhs, lhsData == rhsData, lhsPresentationData === rhsPresentationData {
                     return true

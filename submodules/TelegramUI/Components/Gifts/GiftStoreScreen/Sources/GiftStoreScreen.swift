@@ -55,6 +55,7 @@ public final class GiftStoreContentComponent: Component {
     let scrollToTop: () -> Void
     let controller: () -> ViewController?
     let completion: ((StarGift.UniqueGift) -> Void)?
+    let previewListing: ((ViewController, StarGift.UniqueGift) -> Void)?
     
     public init(
         context: AccountContext,
@@ -73,7 +74,8 @@ public final class GiftStoreContentComponent: Component {
         starsTopUpOptions: Signal<[StarsTopUpOption]?, NoError>?,
         scrollToTop: @escaping () -> Void,
         controller: @escaping () -> ViewController?,
-        completion: ((StarGift.UniqueGift) -> Void)?
+        completion: ((StarGift.UniqueGift) -> Void)?,
+        previewListing: ((ViewController, StarGift.UniqueGift) -> Void)? = nil
     ) {
         self.context = context
         self.resaleGiftsContext = resaleGiftsContext
@@ -92,6 +94,7 @@ public final class GiftStoreContentComponent: Component {
         self.scrollToTop = scrollToTop
         self.controller = controller
         self.completion = completion
+        self.previewListing = previewListing
     }
 
     public static func ==(lhs: GiftStoreContentComponent, rhs: GiftStoreContentComponent) -> Bool {
@@ -241,7 +244,9 @@ public final class GiftStoreContentComponent: Component {
                         )
                                                 
                         let priceString: String
-                        if uniqueGift.resellAmounts?.contains(where: { $0.currency == .stars }) != true, let tonAmount = uniqueGift.resellAmounts?.first(where: { $0.currency == .ton }) {
+                        if component.previewListing != nil {
+                            priceString = localGiftPreviewPrices(uniqueGift, dateTimeFormat: component.dateTimeFormat, inTile: true)
+                        } else if uniqueGift.resellAmounts?.contains(where: { $0.currency == .stars }) != true, let tonAmount = uniqueGift.resellAmounts?.first(where: { $0.currency == .ton }) {
                             // A Fragment lot may be priced in TON alone.
                             priceString = formatTonAmountText(tonAmount.amount.value, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: nil, formatString: component.strings.Currency_Grams)
                         } else {
@@ -269,6 +274,12 @@ public final class GiftStoreContentComponent: Component {
                                     effectAlignment: .center,
                                     action: { [weak self] in
                                         guard let self, let component = self.component else {
+                                            return
+                                        }
+                                        if let previewListing = component.previewListing {
+                                            if let controller = controller() {
+                                                previewListing(controller, uniqueGift)
+                                            }
                                             return
                                         }
                                         if component.confirmPurchaseImmediately, let starsTopUpOptions = component.starsTopUpOptions {
@@ -1238,19 +1249,22 @@ final class GiftStoreScreenComponent: Component {
     let overNavigationContainer: UIView
     let peerId: EnginePeer.Id
     let gift: StarGift.Gift
+    let previewListing: ((ViewController, StarGift.UniqueGift) -> Void)?
     
     init(
         context: AccountContext,
         resaleGiftsContext: ResaleGiftsContext,
         overNavigationContainer: UIView,
         peerId: EnginePeer.Id,
-        gift: StarGift.Gift
+        gift: StarGift.Gift,
+        previewListing: ((ViewController, StarGift.UniqueGift) -> Void)?
     ) {
         self.context = context
         self.resaleGiftsContext = resaleGiftsContext
         self.overNavigationContainer = overNavigationContainer
         self.peerId = peerId
         self.gift = gift
+        self.previewListing = previewListing
     }
 
     static func ==(lhs: GiftStoreScreenComponent, rhs: GiftStoreScreenComponent) -> Bool {
@@ -1442,7 +1456,7 @@ final class GiftStoreScreenComponent: Component {
             self.environment = environment
             self.state = state
             
-            if self.component == nil {
+            if self.component == nil, component.previewListing == nil {
                 self.starsStateDisposable = (giftGramsBalance(context: component.context)
                 |> deliverOnMainQueue).start(next: { [weak self] gramsBalance in
                     guard let self else {
@@ -1476,39 +1490,41 @@ final class GiftStoreScreenComponent: Component {
             self.edgeEffectView.update(content: environment.theme.list.blocksBackgroundColor, blur: true, rect: edgeEffectFrame, edge: .top, edgeSize: min(30, edgeEffectFrame.height), transition: transition)
                               
             
-            let balanceSize = self.balance.update(
-                transition: .immediate,
-                component: AnyComponent(
-                    BalanceComponent(
-                        context: component.context,
-                        theme: environment.theme,
-                        action: { [weak self] in
-                            guard let self else {
-                                return
+            if component.previewListing == nil {
+                let balanceSize = self.balance.update(
+                    transition: .immediate,
+                    component: AnyComponent(
+                        BalanceComponent(
+                            context: component.context,
+                            theme: environment.theme,
+                            action: { [weak self] in
+                                guard let self else {
+                                    return
+                                }
+                                self.presentBalanceMenu()
                             }
-                            self.presentBalanceMenu()
-                        }
-                    )
-                ),
-                environment: {},
-                containerSize: availableSize
-            )
-            let balanceFrame = CGRect(origin: .zero, size: balanceSize)
-            if let balanceView = self.balance.view {
-                if balanceView.superview == nil {
-                    self.balanceBackgroundView.contentView.addSubview(balanceView)
-                }
-                balanceView.frame = balanceFrame
+                        )
+                    ),
+                    environment: {},
+                    containerSize: availableSize
+                )
+                let balanceFrame = CGRect(origin: .zero, size: balanceSize)
+                if let balanceView = self.balance.view {
+                    if balanceView.superview == nil {
+                        self.balanceBackgroundView.contentView.addSubview(balanceView)
+                    }
+                    balanceView.frame = balanceFrame
 
-                let balanceBackgroundFrame = CGRect(origin: CGPoint(x: availableSize.width - environment.safeInsets.right - environment.navigationBarTrailingButtonsInset - 16.0 - balanceSize.width, y: environment.navigationHeight - 60.0 + 2.0 + floor((60.0 - 44.0) * 0.5)), size: balanceSize)
+                    let balanceBackgroundFrame = CGRect(origin: CGPoint(x: availableSize.width - environment.safeInsets.right - environment.navigationBarTrailingButtonsInset - 16.0 - balanceSize.width, y: environment.navigationHeight - 60.0 + 2.0 + floor((60.0 - 44.0) * 0.5)), size: balanceSize)
                 
-                transition.setFrame(view: self.balanceBackgroundView, frame: balanceBackgroundFrame)
-                self.balanceBackgroundView.update(size: balanceBackgroundFrame.size, cornerRadius: balanceBackgroundFrame.height * 0.5, isDark: environment.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, transition: transition)
+                    transition.setFrame(view: self.balanceBackgroundView, frame: balanceBackgroundFrame)
+                    self.balanceBackgroundView.update(size: balanceBackgroundFrame.size, cornerRadius: balanceBackgroundFrame.height * 0.5, isDark: environment.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, transition: transition)
+                }
+                if self.balanceBackgroundView.superview == nil {
+                    component.overNavigationContainer.addSubview(self.balanceBackgroundView)
+                }
             }
-            if self.balanceBackgroundView.superview == nil {
-                component.overNavigationContainer.addSubview(self.balanceBackgroundView)
-            }
-            
+
             var topInset: CGFloat = 0.0
             if environment.statusBarHeight > 0.0 {
                 topInset = environment.statusBarHeight - 6.0
@@ -1556,7 +1572,8 @@ final class GiftStoreScreenComponent: Component {
                         controller: {
                             return controller()
                         },
-                        completion: nil
+                        completion: nil,
+                        previewListing: component.previewListing
                     )
                 ),
                 environment: {
@@ -1674,12 +1691,13 @@ public class GiftStoreScreen: ViewControllerComponentContainer {
     public init(
         context: AccountContext,
         peerId: EnginePeer.Id,
-        gift: StarGift.Gift
+        gift: StarGift.Gift,
+        previewListing: ((ViewController, StarGift.UniqueGift) -> Void)? = nil
     ) {
         self.context = context
         self.overNavigationContainer = SparseContainerView()
         
-        let initialCurrencyFilter = initialResaleCurrencyFilter(context: context, peerId: peerId)
+        let initialCurrencyFilter = previewListing == nil ? initialResaleCurrencyFilter(context: context, peerId: peerId) : ResaleGiftsContext.CurrencyFilter()
         let resaleGiftsContext = ResaleGiftsContext(account: self.context.account, giftId: gift.id, forCrafting: false, currencyFilter: initialCurrencyFilter, onchainFixedSalesOnly: false, ownListingsExcluded: peerId != context.account.peerId)
         
         super.init(context: context, component: GiftStoreScreenComponent(
@@ -1687,7 +1705,8 @@ public class GiftStoreScreen: ViewControllerComponentContainer {
             resaleGiftsContext: resaleGiftsContext,
             overNavigationContainer: self.overNavigationContainer,
             peerId: peerId,
-            gift: gift
+            gift: gift,
+            previewListing: previewListing
         ), navigationBarAppearance: .transparent, theme: .default, updatedPresentationData: nil)
         
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.context.sharedContext.currentPresentationData.with { $0 }.strings.Common_Back, style: .plain, target: nil, action: nil)

@@ -199,6 +199,9 @@ enum PeerInfoSettingsSection {
     case businessSetup
     case profile
     case premiumManagement
+    case localBalances
+    case localGiftMarket
+    case localGiftCollection
     case stars
     case ton
     case wallet

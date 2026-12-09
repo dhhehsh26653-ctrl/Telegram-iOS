@@ -27,6 +27,7 @@ enum SettingsSection: Int, CaseIterable {
     case shortcuts
     case advanced
     case payment
+    case previews
     case extra
     case support
 }
@@ -290,6 +291,17 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     }))
     
     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
+    let russian = presentationData.strings.baseLanguageCode == "ru"
+    items[.previews]!.append(PeerInfoScreenDisclosureItem(id: 0, label: .text(""), text: russian ? "Локальные балансы" : "Local Balances", icon: PresentationResourcesSettings.stars, action: {
+        interaction.openSettings(.localBalances)
+    }))
+    items[.previews]!.append(PeerInfoScreenDisclosureItem(id: 1, label: .text(""), text: russian ? "Маркет" : "Market", icon: nil, action: {
+        interaction.openSettings(.localGiftMarket)
+    }))
+    items[.previews]!.append(PeerInfoScreenDisclosureItem(id: 2, label: .text(""), text: russian ? "Локальная коллекция" : "Local Collection", icon: nil, action: {
+        interaction.openSettings(.localGiftCollection)
+    }))
+
     let isPremiumDisabled = premiumConfiguration.isPremiumDisabled
     if !isPremiumDisabled || context.isPremium {
         items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 100, label: .text(""), text: presentationData.strings.Settings_Premium, icon: PresentationResourcesSettings.premium, action: {
