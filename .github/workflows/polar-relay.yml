@@ -12,7 +12,32 @@ permissions:
   contents: read
 
 jobs:
+  validate-configuration:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Check Telegram API configuration
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          VALIDATION_ONLY: ${{ inputs.validation_only }}
+        run: |
+          if [[ "$VALIDATION_ONLY" == true ]]; then
+            exit 0
+          fi
+          status=0
+          if [[ ! "$TG_API_ID" =~ ^[[:space:]]*[1-9][0-9]*[[:space:]]*$ ]]; then
+            echo '::error::TG_API_ID is missing or is not a positive number.'
+            status=1
+          fi
+          if [[ ! "$TG_API_HASH" =~ ^[[:space:]]*[[:xdigit:]]{32}[[:space:]]*$ ]]; then
+            echo '::error::TG_API_HASH is missing or is not a 32-character hexadecimal value.'
+            status=1
+          fi
+          exit "$status"
+
   build:
+    needs: validate-configuration
     runs-on: xcode-27
     timeout-minutes: 360
     steps:
@@ -43,7 +68,6 @@ jobs:
           python3 - "$config_path" <<'PY'
           import json
           import os
-          import re
           import sys
 
           api_id = os.environ.get("TG_API_ID", "").strip()
@@ -52,8 +76,6 @@ jobs:
               api_id = "1"
               api_hash = "0" * 32
           else:
-              if not re.fullmatch(r"[1-9][0-9]*", api_id) or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
-                  raise SystemExit("Set the TG_API_ID and TG_API_HASH repository secrets.")
               print(f"::add-mask::{api_id}")
               print(f"::add-mask::{api_hash}")
           with open("build-system/template_minimal_development_configuration.json") as f:
