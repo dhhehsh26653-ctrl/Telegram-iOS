@@ -2,6 +2,11 @@ name: Build Polar Relay IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      validation_only:
+        description: Compile with fixture API configuration and skip artifact upload
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,7 +34,7 @@ jobs:
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
-          IPA_ARCHIVE_PASSWORD: ${{ secrets.IPA_ARCHIVE_PASSWORD }}
+          VALIDATION_ONLY: ${{ inputs.validation_only }}
         run: |
           set -euo pipefail
           umask 077
@@ -43,19 +48,21 @@ jobs:
 
           api_id = os.environ.get("TG_API_ID", "").strip()
           api_hash = os.environ.get("TG_API_HASH", "").strip()
-          if not re.fullmatch(r"[1-9][0-9]*", api_id) or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
-              raise SystemExit("Set the TG_API_ID and TG_API_HASH repository secrets.")
-          if not os.environ.get("IPA_ARCHIVE_PASSWORD", "").strip():
-              raise SystemExit("Set the IPA_ARCHIVE_PASSWORD repository secret.")
-          print(f"::add-mask::{api_id}")
-          print(f"::add-mask::{api_hash}")
+          if os.environ.get("VALIDATION_ONLY") == "true":
+              api_id = "1"
+              api_hash = "0" * 32
+          else:
+              if not re.fullmatch(r"[1-9][0-9]*", api_id) or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
+                  raise SystemExit("Set the TG_API_ID and TG_API_HASH repository secrets.")
+              print(f"::add-mask::{api_id}")
+              print(f"::add-mask::{api_hash}")
           with open("build-system/template_minimal_development_configuration.json") as f:
               config = json.load(f)
           config.update(api_id=api_id, api_hash=api_hash, team_id="ADHOC00000", is_internal_build="false")
           with open(sys.argv[1], "w") as f:
               json.dump(config, f)
           PY
-          unset TG_API_ID TG_API_HASH IPA_ARCHIVE_PASSWORD
+          unset TG_API_ID TG_API_HASH VALIDATION_ONLY
           python3 -u build-system/Make/Make.py build \
             --configurationPath="$config_path" \
             --xcodeManagedCodesigning \
@@ -63,9 +70,7 @@ jobs:
             --configuration=release_arm64 \
             --buildNumber="$GITHUB_RUN_NUMBER"
 
-      - name: Check IPA and encrypt download
-        env:
-          IPA_ARCHIVE_PASSWORD: ${{ secrets.IPA_ARCHIVE_PASSWORD }}
+      - name: Validate device IPA
         run: |
           set -euo pipefail
           archive_dir="$RUNNER_TEMP/polar-relay"
@@ -88,19 +93,22 @@ jobs:
                   shutil.copyfileobj(binary, out)
           PY
           xcrun vtool -show-build "$RUNNER_TEMP/polar-relay-bin" | grep -Eq 'platform[[:space:]]+IOS([[:space:]]|$)'
-          if command -v 7zz >/dev/null; then
-            seven_zip=7zz
-          else
-            seven_zip=7z
-          fi
-          cd "$archive_dir"
-          "$seven_zip" a -t7z -mx=0 -mhe=on "-p$IPA_ARCHIVE_PASSWORD" 'Polar Relay.7z' 'Polar Relay.ipa'
+      - name: Encrypt IPA for download
+        if: ${{ !inputs.validation_only }}
+        run: |
+          set -euo pipefail
+          archive_dir="$RUNNER_TEMP/polar-relay"
+          openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          "$openssl_bin" cms -encrypt -binary -aes-256-gcm -outform DER \
+            -recip build-system/polar-relay-artifact.pem -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 \
+            -in "$archive_dir/Polar Relay.ipa" -out "$archive_dir/Polar Relay.ipa.cms"
 
       - name: Upload encrypted IPA
+        if: ${{ !inputs.validation_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Polar-Relay
-          path: ${{ runner.temp }}/polar-relay/Polar Relay.7z
+          path: ${{ runner.temp }}/polar-relay/Polar Relay.ipa.cms
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
