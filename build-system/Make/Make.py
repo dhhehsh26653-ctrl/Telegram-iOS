@@ -8,6 +8,7 @@ import tempfile
 import subprocess
 import shutil
 import glob
+from pathlib import Path
 
 from BuildEnvironment import resolve_executable, call_executable, run_executable_with_output, BuildEnvironmentVersions, BuildEnvironment
 from ProjectGeneration import generate
@@ -623,6 +624,26 @@ def resolve_watch_provisioning_profile(arguments, base_path):
     return None
 
 
+
+def allow_unsigned_ipa(rules_apple_path):
+    ios_rules_path = Path(rules_apple_path) / 'apple/internal/ios_rules.bzl'
+    source = ios_rules_path.read_text(encoding='utf-8')
+    start = source.index('def _ios_application_impl(')
+    end = source.index('\ndef ', start + 1)
+    rule = source[start:end]
+    profile_block = '''    if platform_prerequisites.platform.is_device:
+        processor_partials.append(
+            partials.provisioning_profile_partial(
+'''
+    unsigned_profile_block = profile_block.replace(
+        '    if platform_prerequisites.platform.is_device:',
+        '    if platform_prerequisites.platform.is_device and (provisioning_profile or "disable_legacy_signing" not in features):',
+    )
+    if rule.count(profile_block) != 1:
+        raise ValueError('Cannot locate the provisioning-profile block in the pinned rules_apple iOS application rule')
+    ios_rules_path.write_text(source[:start] + rule.replace(profile_block, unsigned_profile_block) + source[end:], encoding='utf-8')
+
+
 def build(bazel, arguments):
     if arguments.unsignedIpa and (arguments.configuration not in ('debug_arm64', 'release_arm64') or arguments.embedWatchApp):
         raise ValueError('--unsignedIpa requires a device configuration without an embedded watch app')
@@ -683,10 +704,9 @@ def build(bazel, arguments):
     bazel_command_line.set_split_swiftmodules(arguments.enableParallelSwiftmoduleGeneration)
 
     if arguments.unsignedIpa:
-        patch_path = os.path.abspath('build-system/bazel-patches/rules-apple-unsigned-ipa.patch')
         with tempfile.TemporaryDirectory(prefix='rules-apple-unsigned-', dir=os.path.abspath('build-input')) as rules_apple_path:
             shutil.copytree('build-system/bazel-rules/rules_apple', rules_apple_path, dirs_exist_ok=True, ignore=shutil.ignore_patterns('.git'))
-            subprocess.run(['patch', '-f', '-p1', '-i', patch_path], cwd=rules_apple_path, check=True)
+            allow_unsigned_ipa(rules_apple_path)
             bazel_command_line.add_additional_args([
                 '--//Telegram:disableExtensions',
                 '--features=disable_legacy_signing',
